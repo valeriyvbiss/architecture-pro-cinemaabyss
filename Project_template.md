@@ -1015,6 +1015,7 @@ config:
 Файл: `src/kubernetes/helm/templates/services/proxy-service.yaml`
 
 ```yaml
+{{- if .Values.proxyService.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -1029,7 +1030,12 @@ spec:
         - name: proxy-service
           image: "{{ .Values.proxyService.image.repository }}:{{ .Values.proxyService.image.tag }}"
           imagePullPolicy: {{ .Values.proxyService.image.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.proxyService.service.targetPort }}
+          resources:
+            {{- toYaml .Values.proxyService.resources | nindent 12 }}
   # ...
+{{- end }}
 ```
 
 ### `events-service.yaml`
@@ -1037,6 +1043,7 @@ spec:
 Файл: `src/kubernetes/helm/templates/services/events-service.yaml`
 
 ```yaml
+{{- if .Values.eventsService.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -1051,7 +1058,12 @@ spec:
         - name: events-service
           image: "{{ .Values.eventsService.image.repository }}:{{ .Values.eventsService.image.tag }}"
           imagePullPolicy: {{ .Values.eventsService.image.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.eventsService.service.targetPort }}
+          resources:
+            {{- toYaml .Values.eventsService.resources | nindent 12 }}
   # ...
+{{- end }}
 ```
 
 ---
@@ -1081,12 +1093,16 @@ unset PAT AUTH DOCKERCONFIGJSON
 
 ```
 NAME: cinemaabyss
-LAST DEPLOYED: Fri Dec 25 10:18:56 2026
+LAST DEPLOYED: Fri Dec 25 19:50:25 2026
 NAMESPACE: cinemaabyss
 STATUS: deployed
 REVISION: 1
 TEST SUITE: None
 ```
+
+Токен передан при установке, в Git его нет. Все семь подов запустились, образы скачались, `/health` и `/api/events/health` через Ingress отвечают `200`.
+
+Вывод и скриншоты ниже сняты при первой установке чарта в 10:18, до переноса токена из `values.yaml`.
 
 ```bash
 helm list -n cinemaabyss

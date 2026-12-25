@@ -1,3 +1,4 @@
+{{- if .Values.eventsService.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -22,29 +23,24 @@ spec:
           image: "{{ .Values.eventsService.image.repository }}:{{ .Values.eventsService.image.tag }}"
           imagePullPolicy: {{ .Values.eventsService.image.pullPolicy }}
           ports:
-            - containerPort: 8082
+            - containerPort: {{ .Values.eventsService.service.targetPort }}
           env:
             - name: PORT
-              value: "8082"
+              value: "{{ .Values.eventsService.service.targetPort }}"
             - name: KAFKA_BROKERS
               value: "kafka:9092"
           resources:
-            limits:
-              cpu: 300m
-              memory: 256Mi
-            requests:
-              cpu: 100m
-              memory: 128Mi
+            {{- toYaml .Values.eventsService.resources | nindent 12 }}
           livenessProbe:
             httpGet:
               path: /api/events/health
-              port: 8082
+              port: {{ .Values.eventsService.service.targetPort }}
             initialDelaySeconds: 15
             periodSeconds: 15
           readinessProbe:
             httpGet:
               path: /api/events/health
-              port: 8082
+              port: {{ .Values.eventsService.service.targetPort }}
             initialDelaySeconds: 10
             periodSeconds: 10
 ---
@@ -60,6 +56,7 @@ spec:
     app: events-service
   ports:
     - protocol: TCP
-      port: 8082
-      targetPort: 8082
-  type: ClusterIP
+      port: {{ .Values.eventsService.service.port }}
+      targetPort: {{ .Values.eventsService.service.targetPort }}
+  type: {{ .Values.eventsService.service.type }}
+{{- end }}

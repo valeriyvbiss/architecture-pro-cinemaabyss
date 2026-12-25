@@ -1,3 +1,4 @@
+{{- if .Values.proxyService.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -22,10 +23,10 @@ spec:
           image: "{{ .Values.proxyService.image.repository }}:{{ .Values.proxyService.image.tag }}"
           imagePullPolicy: {{ .Values.proxyService.image.pullPolicy }}
           ports:
-            - containerPort: 8000
+            - containerPort: {{ .Values.proxyService.service.targetPort }}
           env:
             - name: PORT
-              value: "8000"
+              value: "{{ .Values.proxyService.service.targetPort }}"
             - name: MONOLITH_URL
               valueFrom:
                 configMapKeyRef:
@@ -37,7 +38,7 @@ spec:
                   name: cinemaabyss-config
                   key: MOVIES_SERVICE_URL
             - name: EVENTS_SERVICE_URL
-              value: "http://events-service:8082"
+              value: "http://events-service:{{ .Values.eventsService.service.port }}"
             - name: GRADUAL_MIGRATION
               valueFrom:
                 configMapKeyRef:
@@ -49,22 +50,17 @@ spec:
                   name: cinemaabyss-config
                   key: MOVIES_MIGRATION_PERCENT
           resources:
-            limits:
-              cpu: 300m
-              memory: 256Mi
-            requests:
-              cpu: 100m
-              memory: 128Mi
+            {{- toYaml .Values.proxyService.resources | nindent 12 }}
           livenessProbe:
             httpGet:
               path: /health
-              port: 8000
+              port: {{ .Values.proxyService.service.targetPort }}
             initialDelaySeconds: 10
             periodSeconds: 15
           readinessProbe:
             httpGet:
               path: /health
-              port: 8000
+              port: {{ .Values.proxyService.service.targetPort }}
             initialDelaySeconds: 5
             periodSeconds: 10
 ---
@@ -80,6 +76,7 @@ spec:
     app: proxy-service
   ports:
     - protocol: TCP
-      port: 8000
-      targetPort: 8000
-  type: ClusterIP
+      port: {{ .Values.proxyService.service.port }}
+      targetPort: {{ .Values.proxyService.service.targetPort }}
+  type: {{ .Values.proxyService.service.type }}
+{{- end }}
