@@ -824,26 +824,31 @@ curl http://cinemaabyss.example.com:18080/api/movies
 
 ![API Movies Response](./movies_list_scren.png)
 
-#### Эксперимент с `MOVIES_MIGRATION_PERCENT`
+#### Проверка фиче-флага в кластере
 
-В `src/kubernetes/configmap.yaml` установлено:
+Значения менялись в ConfigMap `cinemaabyss-config`, после каждого изменения `proxy-service` перезапускался. На каждый сценарий отправлено 20 запросов `GET /api/movies` через Ingress, все получили ответ `200`:
 
-```yaml
-MOVIES_MIGRATION_PERCENT: "100"
+| `GRADUAL_MIGRATION` | `MOVIES_MIGRATION_PERCENT` | movies-service | Монолит |
+|:---:|:---:|:---:|:---:|
+| `false` | `0` | 20 | 0 |
+| `false` | `100` | 20 | 0 |
+| `true` | `0` | 0 | 20 |
+| `true` | `100` | 20 | 0 |
+
+Первый запрос каждого сценария в логе `proxy-service`:
+
+```
+2026/12/25 14:13:21 → Movies Service (gradual: false, migration: 0%)
+2026/12/25 14:13:21 GET /api/movies → http://movies-service:8081/api/movies
+2026/12/25 14:13:43 → Movies Service (gradual: false, migration: 100%)
+2026/12/25 14:13:43 GET /api/movies → http://movies-service:8081/api/movies
+2026/12/25 14:14:02 → Monolith (gradual: true, migration: 0%)
+2026/12/25 14:14:02 GET /api/movies → http://monolith:8080/api/movies
+2026/12/25 14:14:29 → Movies Service (gradual: true, migration: 100%)
+2026/12/25 14:14:29 GET /api/movies → http://movies-service:8081/api/movies
 ```
 
-Все вызовы `/api/movies` уходят полностью в новый сервис `movies-service`.
-
-Это подтверждает лог `proxy-service`:
-
-```
-Gradual Migration: true
-Movies Migration: 100%
-→ Movies Service (migration: 100%)
-GET /api/movies → http://movies-service:8081/api/movies
-→ Movies Service (migration: 100%)
-POST /api/movies → http://movies-service:8081/api/movies
-```
+В `src/kubernetes/configmap.yaml` установлено `GRADUAL_MIGRATION: "true"` и `MOVIES_MIGRATION_PERCENT: "100"`.
 
 #### Запуск тестов
 
@@ -878,7 +883,8 @@ kubectl -n cinemaabyss logs deployment/events-service
 - ✅ Все поды запущены и в статусе Running
 - ✅ API Gateway маршрутизирует запросы через Ingress
 - ✅ `/api/movies` возвращает список фильмов
-- ✅ `MOVIES_MIGRATION_PERCENT=100` — весь трафик в `movies-service`
+- ✅ `proxy-service.yaml` и `events-service.yaml` применяются напрямую через `kubectl apply -f`
+- ✅ Фиче-флаг работает во всех проверенных сценариях
 - ✅ Создание событий через `event-service` работает
 - ✅ Тесты в Kubernetes: 42 проверки, 0 ошибок
 - ✅ Логи `event-service` показывают обработку событий
@@ -915,6 +921,7 @@ kubectl -n cinemaabyss logs deployment/events-service
 - Управление процентом миграции через ConfigMap `MOVIES_MIGRATION_PERCENT`
 - Порт 80 занят службой Windows (`Server: Microsoft-HTTPAPI/2.0`), запросы не доходили до кластера и возвращали 404. Решение: доступ к Ingress через `kubectl port-forward` на порту 18080
 - Токен реестра образов не хранится в Git, секрет создаётся при развёртывании
+- `kafka-0` не запускалась с ошибкой `InconsistentClusterIdException`: на диске остались данные от прошлой установки. Решение: очистить диск Kafka и перезапустить под
 
  
 # Задание 4
