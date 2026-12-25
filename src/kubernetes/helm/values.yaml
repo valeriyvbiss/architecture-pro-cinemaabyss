@@ -5,7 +5,9 @@ global:
 
 # Image pull secrets
 imagePullSecrets:
-  dockerconfigjson: ew0KICAiYXV0aHMiOiB7DQogICAgImdoY3IuaW8iOiB7DQogICAgICAiYXV0aCI6ICJkbUZzWlhKcGVYWmlhWE56T21kb2NGOVdWM3BaVjB4aVJEbEpZalJGWmpSTmVYcHFkMEpJYzNkWmQxZFlRME13T0RnM1pXVT0iDQogICAgfQ0KICB9DQp9
+  # Не храните значение в Git, передавайте при установке:
+  # --set-string imagePullSecrets.dockerconfigjson="$DOCKERCONFIGJSON"
+  dockerconfigjson: ""
 # Database configuration
 database:
   host: postgres

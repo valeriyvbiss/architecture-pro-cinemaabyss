@@ -23,7 +23,7 @@ func main() {
 	moviesSvcURL = getEnv("MOVIES_SERVICE_URL", "http://movies-service:8081")
 	eventsSvcURL = getEnv("EVENTS_SERVICE_URL", "http://events-service:8082")
 	moviesMigrationPct = getEnvInt("MOVIES_MIGRATION_PERCENT", 0)
-	gradualMigration = getEnv("GRADUAL_MIGRATION", "false") == "true"
+	gradualMigration = getEnvBool("GRADUAL_MIGRATION", true)
 
 	// Health check
 	http.HandleFunc("/health", healthHandler)
@@ -64,26 +64,27 @@ func healthHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func moviesHandler(w http.ResponseWriter, r *http.Request) {
-	targetURL := monolithURL
-
-	if gradualMigration && shouldRouteToMoviesService() {
-		targetURL = moviesSvcURL
-		log.Printf("→ Movies Service (migration: %d%%)", moviesMigrationPct)
-	} else {
-		log.Printf("→ Monolith (migration: %d%%)", moviesMigrationPct)
+	if routeToMoviesService(gradualMigration, moviesMigrationPct, rand.Intn(100)) {
+		log.Printf("→ Movies Service (gradual: %v, migration: %d%%)", gradualMigration, moviesMigrationPct)
+		proxyTo(moviesSvcURL)(w, r)
+		return
 	}
 
-	proxyTo(targetURL)(w, r)
+	log.Printf("→ Monolith (gradual: %v, migration: %d%%)", gradualMigration, moviesMigrationPct)
+	proxyTo(monolithURL)(w, r)
 }
 
-func shouldRouteToMoviesService() bool {
-	if moviesMigrationPct <= 0 {
-		return false
-	}
-	if moviesMigrationPct >= 100 {
+// routeToMoviesService решает, куда направить запрос к домену фильмов.
+//
+// gradual = false: постепенная миграция выключена, весь трафик идёт в movies-service.
+// gradual = true: в movies-service идёт percent процентов запросов, остальные в монолит.
+//
+// roll — случайное число от 0 до 99.
+func routeToMoviesService(gradual bool, percent, roll int) bool {
+	if !gradual {
 		return true
 	}
-	return rand.Intn(100) < moviesMigrationPct
+	return roll < percent
 }
 
 func proxyTo(targetURL string) http.HandlerFunc {
@@ -120,4 +121,18 @@ func getEnvInt(key string, defaultValue int) int {
 		}
 	}
 	return defaultValue
+}
+
+// getEnvBool возвращает defaultValue, если переменная не задана или содержит не логическое значение.
+func getEnvBool(key string, defaultValue bool) bool {
+	value := os.Getenv(key)
+	if value == "" {
+		return defaultValue
+	}
+	boolValue, err := strconv.ParseBool(value)
+	if err != nil {
+		log.Printf("Invalid %s=%q, using default: %v", key, value, defaultValue)
+		return defaultValue
+	}
+	return boolValue
 }

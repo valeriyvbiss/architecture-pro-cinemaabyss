@@ -444,14 +444,68 @@ curl http://localhost:8000/api/movies
 
 ![Тесты Postman](./tests_scren.png)
 
-✅ Постепенный переход работает: при MOVIES_MIGRATION_PERCENT: 50 — 50% запросов идёт в monolith, 50% в movies-service
-При MOVIES_MIGRATION_PERCENT: 100 — весь трафик идёт в movies-service
+#### Логика фиче-флага
 
-✅ Фиче-флаг работает:
+| `GRADUAL_MIGRATION` | `MOVIES_MIGRATION_PERCENT` | Куда идут запросы `/api/movies` |
+|:---:|:---:|---|
+| `false` | любой | Все в `movies-service` |
+| `true` | `0` | Все в монолит |
+| `true` | `50` | Примерно поровну |
+| `true` | `100` | Все в `movies-service` |
 
-GRADUAL_MIGRATION: false → весь трафик в монолит (игнорирует процент)
-GRADUAL_MIGRATION: true → использует процент миграции
+- `false` означает, что постепенная миграция выключена и домен фильмов полностью обслуживает микросервис.
+- Для отката на монолит нужно установить `GRADUAL_MIGRATION=true` и `MOVIES_MIGRATION_PERCENT=0`.
+- Если переменные не заданы, действует `true` и `0`: трафик остаётся в монолите.
 
+#### Проверка по логам
+
+✅ Тесты проведены в Docker Compose: по 20 запросов `GET /api/movies` на сценарий, все получили ответ `200`. Распределение по логам `proxy-service` соответствует логике флага:
+
+| `GRADUAL_MIGRATION` | `MOVIES_MIGRATION_PERCENT` | movies-service | Монолит |
+|:---:|:---:|:---:|:---:|
+| `false` | `0` | 20 | 0 |
+| `false` | `100` | 20 | 0 |
+| `true` | `0` | 0 | 20 |
+| `true` | `50` | 10 | 10 |
+| `true` | `100` | 20 | 0 |
+
+Фрагменты логов: настройки при запуске и первый запрос.
+
+`GRADUAL_MIGRATION=false`, `MOVIES_MIGRATION_PERCENT=0`:
+
+```
+2026/12/25 13:20:26 Gradual Migration: false
+2026/12/25 13:20:26 Movies Migration: 0%
+2026/12/25 13:20:26 → Movies Service (gradual: false, migration: 0%)
+2026/12/25 13:20:26 GET /api/movies → http://movies-service:8081/api/movies
+```
+
+`GRADUAL_MIGRATION=false`, `MOVIES_MIGRATION_PERCENT=100`:
+
+```
+2026/12/25 13:20:33 Gradual Migration: false
+2026/12/25 13:20:33 Movies Migration: 100%
+2026/12/25 13:20:34 → Movies Service (gradual: false, migration: 100%)
+2026/12/25 13:20:34 GET /api/movies → http://movies-service:8081/api/movies
+```
+
+`GRADUAL_MIGRATION=true`, `MOVIES_MIGRATION_PERCENT=0`:
+
+```
+2026/12/25 13:20:40 Gradual Migration: true
+2026/12/25 13:20:40 Movies Migration: 0%
+2026/12/25 13:20:41 → Monolith (gradual: true, migration: 0%)
+2026/12/25 13:20:41 GET /api/movies → http://monolith:8080/api/movies
+```
+
+`GRADUAL_MIGRATION=true`, `MOVIES_MIGRATION_PERCENT=100`:
+
+```
+2026/12/25 13:20:49 Gradual Migration: true
+2026/12/25 13:20:49 Movies Migration: 100%
+2026/12/25 13:20:49 → Movies Service (gradual: true, migration: 100%)
+2026/12/25 13:20:49 GET /api/movies → http://movies-service:8081/api/movies
+```
 
 ### 2. Kafka (Event Service)
  
@@ -541,7 +595,7 @@ type PaymentEvent struct {
 **Преимущества подхода:**
 
 - Постепенная миграция без даунтайма
-- Возможность отката на монолит в любой момент
+- Возможность отката на монолит в любой момент (`GRADUAL_MIGRATION=true`, `MOVIES_MIGRATION_PERCENT=0`), пока база данных общая
 - Контроль процента трафика (0%, 50%, 100%)
 - Логирование всех маршрутизируемых запросов
 
@@ -624,7 +678,7 @@ on:
 #### 1. Создан Personal Access Token (PAT)
 
 - Перешёл на <https://github.com/settings/tokens>
-- Создал классический токен с правами `read:packages`/`write:packages`
+- Создал классический токен только с правом `read:packages`: для скачивания образов его достаточно
 
 #### 2. Отредактированы пути к образам во всех YAML-файлах
 
@@ -641,23 +695,21 @@ spec:
       image: ghcr.io/valeriyvbiss/architecture-pro-cinemaabyss/monolith:latest
 ```
 
-#### 3. Настроен секрет `src/kubernetes/dockerconfigsecret.yaml`
+#### 3. Настроен секрет для скачивания образов
 
-Получен base64 из `~/.docker/config.json`:
+Токен не хранится в Git: base64 не защищает секреты. Секрет создаётся в кластере при развёртывании:
 
 ```bash
-# Логин + токен в base64
-echo -n valeriyvbiss:ghp_xxx | base64
-
-# Весь config.json в base64
-cat ~/.docker/config.json | base64
+read -rs -p "PAT: " PAT; echo
+kubectl create secret docker-registry dockerconfigjson \
+  --docker-server=ghcr.io \
+  --docker-username=valeriyvbiss \
+  --docker-password="$PAT" \
+  -n cinemaabyss
+unset PAT
 ```
 
-Значение добавлено в поле:
-
-```yaml
-.dockerconfigjson: <base64_значение>
-```
+В репозитории лежит только образец без данных: `src/kubernetes/dockerconfigsecret.example.yaml`. Файл `dockerconfigsecret.yaml` добавлен в `.gitignore`.
 
 ### Шаг 2: Деплой в Kubernetes
 
@@ -709,8 +761,8 @@ kubectl apply -f src/kubernetes/namespace.yaml
 # 2. Секреты и переменные
 kubectl apply -f src/kubernetes/configmap.yaml
 kubectl apply -f src/kubernetes/secret.yaml
-kubectl apply -f src/kubernetes/dockerconfigsecret.yaml
 kubectl apply -f src/kubernetes/postgres-init-configmap.yaml
+# Секрет для скачивания образов создаётся командой из шага 1
 
 # 3. База данных
 kubectl apply -f src/kubernetes/postgres.yaml
@@ -722,16 +774,14 @@ kubectl apply -f src/kubernetes/kafka/kafka.yaml
 kubectl apply -f src/kubernetes/monolith.yaml
 kubectl apply -f src/kubernetes/movies-service.yaml
 
-# 6. Events Service и Proxy Service (Helm-шаблоны, рендерятся перед применением)
-helm template cinemaabyss ./src/kubernetes/helm -s templates/services/events-service.yaml | kubectl apply -f -
-helm template cinemaabyss ./src/kubernetes/helm -s templates/services/proxy-service.yaml | kubectl apply -f -
+# 6. Events Service и Proxy Service
+kubectl apply -f src/kubernetes/events-service.yaml
+kubectl apply -f src/kubernetes/proxy-service.yaml
 
 # 7. Ingress
 minikube addons enable ingress
 kubectl apply -f src/kubernetes/ingress.yaml
 ```
-
-> `events-service.yaml` и `proxy-service.yaml` содержат Helm-шаблоны (`{{ .Values... }}`), поэтому напрямую через `kubectl apply -f` не применяются. `helm template` подставляет значения из `values.yaml`, а `kubectl` получает готовый манифест.
 
 ### Шаг 3: Проверка работы
 
@@ -864,7 +914,7 @@ kubectl -n cinemaabyss logs deployment/events-service
 - Маршрутизация `/api/events` через отдельный path в Ingress
 - Управление процентом миграции через ConfigMap `MOVIES_MIGRATION_PERCENT`
 - Порт 80 занят службой Windows (`Server: Microsoft-HTTPAPI/2.0`), запросы не доходили до кластера и возвращали 404. Решение: доступ к Ingress через `kubectl port-forward` на порту 18080
-- `events-service.yaml` и `proxy-service.yaml` содержат Helm-шаблоны. Решение: рендеринг через `helm template` перед `kubectl apply`
+- Токен реестра образов не хранится в Git, секрет создаётся при развёртывании
 
  
 # Задание 4
@@ -887,7 +937,7 @@ src/kubernetes/helm/
 └── templates/
     ├── _helpers.tpl
     ├── configmap.yaml
-    ├── dockerconfigsecret.yaml
+    ├── dockerconfigsecret.yaml   # создаётся, только если передано значение
     ├── ingress.yaml
     ├── namespace.yaml
     ├── postgres-init-configmap.yaml
@@ -928,8 +978,10 @@ proxyService:
 
 ```yaml
 imagePullSecrets:
-  dockerconfigjson: "...."
+  dockerconfigjson: ""
 ```
+
+В Git поле остаётся пустым, значение передаётся при установке через `--set-string`. Если оно не задано, чарт не создаёт секрет.
 
 ### 2.3. Настроены переменные окружения
 
@@ -1009,7 +1061,13 @@ kubectl delete namespace cinemaabyss
 ### Установка
 
 ```bash
-helm install cinemaabyss ./src/kubernetes/helm --namespace cinemaabyss --create-namespace
+read -rs -p "PAT: " PAT; echo
+AUTH=$(printf '%s' "valeriyvbiss:$PAT" | base64 -w0)
+DOCKERCONFIGJSON=$(printf '{"auths":{"ghcr.io":{"auth":"%s"}}}' "$AUTH" | base64 -w0)
+
+helm install cinemaabyss ./src/kubernetes/helm --namespace cinemaabyss --create-namespace \
+  --set-string imagePullSecrets.dockerconfigjson="$DOCKERCONFIGJSON"
+unset PAT AUTH DOCKERCONFIGJSON
 ```
 
 **Результат:**
@@ -1140,7 +1198,7 @@ curl http://cinemaabyss.example.com:18080/api/events/health
 
 - ✅ Helm-чарт создан и настроен
 - ✅ Все образы указывают на GitHub Container Registry
-- ✅ `imagePullSecrets` настроен корректно
+- ✅ `imagePullSecrets` передаётся при установке и не хранится в Git
 - ✅ Установка через Helm прошла успешно
 - ✅ Все поды запущены и в статусе Running
 - ✅ API Gateway работает через Ingress
