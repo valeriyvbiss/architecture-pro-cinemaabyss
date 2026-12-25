@@ -580,11 +580,19 @@ on:
     types: [published]
 ```
 
+В файле `.github/workflows/api-tests.yml` ветка `cinema` также добавлена в триггер `push`, чтобы API-тесты запускались при отправке коммита в новую ветку:
+
+```yaml
+on:
+  push:
+    branches: [ main, master, cinema ]
+```
+
 ### Добавлены шаги для сборки новых сервисов
 
 - Сборка и публикация образа `proxy-service`
 - Сборка и публикация образа `events-service`
-- Запуск API-тестов (`api-tests`) при сборке
+- Запуск API-тестов отдельным workflow `api-tests.yml` при push в ту же ветку
 
 ### Логин в GitHub Container Registry
 
