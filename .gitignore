@@ -154,3 +154,10 @@ go.work
 
 # Postman tests reports
 tests/postman/reports/
+
+# Local Istio distribution and docs virtualenv
+istio-1.32.2/
+src/docs/.venv/
+
+# Registry credentials
+src/kubernetes/dockerconfigsecret.yaml
